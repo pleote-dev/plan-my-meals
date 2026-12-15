@@ -12,6 +12,7 @@
 [![Validate with HACS](https://github.com/pleote-dev/plan-my-meals/actions/workflows/hacs.yml/badge.svg)](https://github.com/pleote-dev/plan-my-meals/actions/workflows/hacs.yml)
 [![Validate with hassfest](https://github.com/pleote-dev/plan-my-meals/actions/workflows/hassfest.yml/badge.svg)](https://github.com/pleote-dev/plan-my-meals/actions/workflows/hassfest.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/pleote)
 
 Standalone **Home Assistant** integration for weekly meal planning, recipe library management, native Home Assistant AI support, external AI agent integration (e.g. Hermes / OpenJarvis / MCP), and **supermarket price & unit tracking** (Continente, Auchan, Pingo Doce, Aldi, Lidl, Intermarché, Minipreço, El Corte Inglés, Mercadona).
 
@@ -135,3 +136,11 @@ Plan My Meals is designed to be easily translated into any language:
 2. **Home Assistant Config Flow & Entities:**
    - Copy `custom_components/plan_my_meals/translations/en.json` to `custom_components/plan_my_meals/translations/<lang>.json` and translate the labels.
 3. Open a Pull Request — contributions are very welcome!
+
+---
+
+## ☕ Support this project
+
+If Plan My Meals helped you organize your week and save time, consider supporting ongoing development:
+
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/pleote)
