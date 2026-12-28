@@ -36,11 +36,11 @@ Integração autónoma para **Home Assistant** dedicada ao planeamento semanal d
   - Expõe serviços completos (`plan_my_meals.*`) com `return_response` para que agentes externos como o **Hermes** possam ler/alterar planos, adicionar receitas, avaliar pratos e sincronizar listas de compras.
 - **Entidades Expostas para Dashboards e Automações:**
   - `sensor.plan_my_meals_lunch_today` e `sensor.plan_my_meals_dinner_today` (com imagem, tempo, método, avaliação, custo médio e ingredientes)
-  - `sensor.plan_my_meals_week_cost` (custo médio semanal, custo por pessoa e detalhe diário)
+  - `sensor.plan_my_meals_weekly_average_cost` (custo médio semanal, custo por pessoa e detalhe diário)
   - `sensor.plan_my_meals_missing_ingredients` (contagem de faltantes + itens com melhor preço, loja e link direto)
-  - `sensor.plan_my_meals_recipes`
-  - `calendar.plan_my_meals` (almoços e jantares semanais no Calendário do Home Assistant)
-  - `button.plan_my_meals_generate_week`, `button.plan_my_meals_sync_shopping_list`, `button.plan_my_meals_refresh_prices`
+  - `sensor.plan_my_meals_recipes_library`
+  - `calendar.plan_my_meals_meal_schedule` (almoços e jantares semanais no Calendário do Home Assistant)
+  - `button.plan_my_meals_generate_weekly_plan`, `button.plan_my_meals_sync_shopping_list`, `button.plan_my_meals_refresh_supermarket_prices`
 - **Migração Automática:** se existir `/config/www/plan_my_meals_state.json` de uma instalação anterior em Pyscript, todas as receitas, variantes, avaliações, planos semanais e imagens locais são importados automaticamente no primeiro arranque.
 
 ---
@@ -92,7 +92,7 @@ Integração autónoma para **Home Assistant** dedicada ao planeamento semanal d
 | `plan_my_meals.rate_recipe` | Define avaliação de 1–5★ (`0` limpa) |
 | `plan_my_meals.check_similarity` | Verifica se existem receitas duplicadas ou candidatas a variante |
 | `plan_my_meals.generate_recipe_ai` | Gera ou completa uma receita com IA do HA (fallback estruturado/JSON + logs) |
-| `plan_my_meals.upload_image` | Guarda imagem em base64 ou transfere URL localmente |
+| `plan_my_meals.upload_image` | Guarda uma foto de receita em base64 no armazenamento interno do HA e devolve um URL assinado |
 | `plan_my_meals.sync_shopping_list` | Envia ingredientes em falta (`Ovomaltine (2 un) (9€ Auchan)`) para `todo.*` |
 | `plan_my_meals.refresh_prices` | Atualiza preços de supermercado para a semana atual (ou todas as receitas) |
 | `plan_my_meals.set_ingredient_price` | Define ou substitui manualmente o preço e URL de um ingrediente |

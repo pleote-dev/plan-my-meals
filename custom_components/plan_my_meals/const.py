@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "plan_my_meals"
-VERSION = "0.1.6"
+VERSION = "0.1.7"
 
 PLATFORMS = ["sensor", "calendar", "button"]
 

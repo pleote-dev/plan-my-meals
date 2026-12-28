@@ -36,11 +36,11 @@ Standalone **Home Assistant** integration for weekly meal planning, recipe libra
   - Exposes full services (`plan_my_meals.*`) with `return_response` so external agents like **Hermes** can read/modify plans, add recipes, rate dishes, and sync shopping lists.
 - **Exposed Entities for Custom Dashboards & Automations:**
   - `sensor.plan_my_meals_lunch_today` & `sensor.plan_my_meals_dinner_today` (with image, time, method, rating, avg cost, ingredients)
-  - `sensor.plan_my_meals_week_cost` (weekly average cost, per-person cost, daily breakdown)
+  - `sensor.plan_my_meals_weekly_average_cost` (weekly average cost, per-person cost, daily breakdown)
   - `sensor.plan_my_meals_missing_ingredients` (missing count + items with best price, store, and direct store URL)
-  - `sensor.plan_my_meals_recipes`
-  - `calendar.plan_my_meals` (weekly lunches & dinners in Home Assistant's Calendar)
-  - `button.plan_my_meals_generate_week`, `button.plan_my_meals_sync_shopping_list`, `button.plan_my_meals_refresh_prices`
+  - `sensor.plan_my_meals_recipes_library`
+  - `calendar.plan_my_meals_meal_schedule` (weekly lunches & dinners in Home Assistant's Calendar)
+  - `button.plan_my_meals_generate_weekly_plan`, `button.plan_my_meals_sync_shopping_list`, `button.plan_my_meals_refresh_supermarket_prices`
 - **Automatic Legacy Migration:** if `/config/www/plan_my_meals_state.json` exists from a previous Pyscript installation, all existing recipes, custom variants, ratings, weekly plans, and local images are imported automatically on first startup.
 
 ---
@@ -92,7 +92,7 @@ Standalone **Home Assistant** integration for weekly meal planning, recipe libra
 | `plan_my_meals.rate_recipe` | Sets 1–5★ rating (`0` clears) |
 | `plan_my_meals.check_similarity` | Checks for duplicate or variant candidates |
 | `plan_my_meals.generate_recipe_ai` | Generates or completes a recipe via HA AI with structured/JSON fallback & logging |
-| `plan_my_meals.upload_image` | Saves base64 or downloads image URL locally |
+| `plan_my_meals.upload_image` | Saves a base64 recipe photo in Home Assistant storage and returns a signed URL |
 | `plan_my_meals.sync_shopping_list` | Pushes missing ingredients (`Ovomaltine (2 un) (9€ Auchan)`) to `todo.*` |
 | `plan_my_meals.refresh_prices` | Refreshes supermarket prices for weekly ingredients (or all recipes) |
 | `plan_my_meals.set_ingredient_price` | Manually sets or overrides a supermarket price & store URL |

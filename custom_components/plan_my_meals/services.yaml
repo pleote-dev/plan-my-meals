@@ -166,7 +166,7 @@ check_similarity:
 
 upload_image:
   name: Upload recipe image
-  description: Saves a base64 image or downloads an image URL locally into Home Assistant for a recipe.
+  description: Saves a base64 image locally into Home Assistant storage for a recipe and returns a signed URL.
   fields:
     recipe_id:
       name: Recipe ID
@@ -174,10 +174,7 @@ upload_image:
         text:
     image_base64:
       name: Base64 image data URL
-      selector:
-        text:
-    image_url_source:
-      name: Source image URL
+      required: true
       selector:
         text:
     updated_by:

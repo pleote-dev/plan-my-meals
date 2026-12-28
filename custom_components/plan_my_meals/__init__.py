@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import base64
+from copy import deepcopy
+from datetime import timedelta
 import json
 import logging
 import re
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from aiohttp import web
 import voluptuous as vol
 
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -61,6 +65,89 @@ from .prices import canonical_supermarket, search_recipe_images
 _LOGGER = logging.getLogger(__name__)
 
 PANEL_URL_PATH = "plan-my-meals-app"
+IMAGE_API_PREFIX = f"/api/{DOMAIN}/images/"
+IMAGE_URL_EXPIRATION = timedelta(hours=24)
+
+
+def strip_image_signature(url: Any) -> Any:
+    """Strip any temporary authSig query parameter from our authenticated image URLs."""
+    if not isinstance(url, str):
+        return url
+    if url.startswith(IMAGE_API_PREFIX):
+        return urlsplit(url).path
+    return url
+
+
+def sign_image_url(hass: HomeAssistant, url: Any) -> Any:
+    """Sign internal recipe image paths with Home Assistant's async_sign_path."""
+    if not isinstance(url, str) or not url.startswith(IMAGE_API_PREFIX):
+        return url
+    clean_path = urlsplit(url).path
+    return async_sign_path(hass, clean_path, IMAGE_URL_EXPIRATION)
+
+
+def sign_state_images(hass: HomeAssistant, state: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of state with authenticated recipe image URLs signed."""
+    out = deepcopy(state)
+    for key in ("recipes", "customRecipes"):
+        items = out.get(key)
+        if isinstance(items, list):
+            for rec in items:
+                if isinstance(rec, dict) and rec.get("image_url"):
+                    rec["image_url"] = sign_image_url(hass, rec["image_url"])
+    plan = out.get("weeklyPlan")
+    if isinstance(plan, list):
+        for day in plan:
+            if not isinstance(day, dict):
+                continue
+            for meal_key in ("lunch", "dinner"):
+                meal = day.get(meal_key)
+                if isinstance(meal, dict) and meal.get("image_url"):
+                    meal["image_url"] = sign_image_url(hass, meal["image_url"])
+    return out
+
+
+class _PlanMyMealsImageView(HomeAssistantView):
+    """Serve uploaded recipe photos through an authenticated view (with signed URLs)."""
+
+    url = f"/api/{DOMAIN}/images/{{filename}}"
+    name = f"api:{DOMAIN}:images"
+    requires_auth = True
+
+    def __init__(self, img_dir: Path) -> None:
+        self._img_dir = img_dir
+
+    async def get(self, request: web.Request, filename: str) -> web.Response:
+        hass: HomeAssistant = request.app["hass"]
+        safe_name = Path(filename).name
+        if not safe_name or safe_name != filename or not re.fullmatch(r"[A-Za-z0-9._-]+", safe_name):
+            return web.Response(status=400, text="Invalid filename")
+        base_dir = self._img_dir.resolve()
+        file_path = (base_dir / safe_name).resolve()
+        try:
+            file_path.relative_to(base_dir)
+        except ValueError:
+            return web.Response(status=403, text="Forbidden")
+
+        def _read_image() -> bytes | None:
+            if not file_path.is_file():
+                return None
+            return file_path.read_bytes()
+
+        raw = await hass.async_add_executor_job(_read_image)
+        if raw is None:
+            return web.Response(status=404, text="Not found")
+        ext = file_path.suffix.lower()
+        ctype = {
+            ".png": "image/png",
+            ".webp": "image/webp",
+            ".gif": "image/gif",
+        }.get(ext, "image/jpeg")
+        return web.Response(
+            body=raw,
+            content_type=ctype,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
 
 
 class _PlanMyMealsAppView(HomeAssistantView):
@@ -121,9 +208,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     db_path = Path(hass.config.path(".storage", DOMAIN, "plan_my_meals.db"))
     legacy_path = Path(hass.config.path(LEGACY_STATE_PATH))
-    db = PlanMyMealsDB(db_path=db_path, legacy_state_path=legacy_path)
+    img_dir = Path(hass.config.path(".storage", DOMAIN, IMG_DIR_NAME))
     cfg = _public_config(entry)
-    await hass.async_add_executor_job(db.initialize, cfg)
+
+    def _create_and_init_db() -> PlanMyMealsDB:
+        instance = PlanMyMealsDB(db_path=db_path, legacy_state_path=legacy_path)
+        instance.initialize(cfg)
+        return instance
+
+    db = await hass.async_add_executor_job(_create_and_init_db)
 
     coordinator = PlanMyMealsCoordinator(hass, entry, db)
     await coordinator.async_config_entry_first_refresh()
@@ -131,14 +224,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN]["entry"] = entry
     hass.data[DOMAIN]["db"] = db
     hass.data[DOMAIN]["coordinator"] = coordinator
+    hass.data[DOMAIN]["img_dir"] = img_dir
 
-    # Register static frontend assets + no-cache app HTML view
+    # Register static frontend assets + no-cache app HTML view + authenticated image view
     if not hass.data[DOMAIN].get("static_registered"):
         frontend_dir = Path(__file__).resolve().parent / "frontend"
         await hass.http.async_register_static_paths(
             [StaticPathConfig(STATIC_URL_PATH, str(frontend_dir), cache_headers=False)]
         )
         hass.http.register_view(_PlanMyMealsAppView(frontend_dir / "app.html"))
+        hass.http.register_view(_PlanMyMealsImageView(img_dir))
         hass.data[DOMAIN]["static_registered"] = True
 
     # Register sidebar panel if enabled
@@ -171,7 +266,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             connection.send_result(
                 msg["id"],
                 {
-                    "state": state,
+                    "state": sign_state_images(hass, state),
                     "ingredients": (coord.data or {}).get("ingredients") or [],
                     "config": _public_config(ent),
                 },
@@ -225,7 +320,7 @@ def _register_services(hass: HomeAssistant) -> None:
         state = data.get("state") or await hass.async_add_executor_job(coord.db.get_state)
         return {
             "ok": True,
-            "state": state,
+            "state": sign_state_images(hass, state),
             "ingredients": data.get("ingredients") or [],
             "missing": data.get("missing") or [],
             "costs": data.get("costs") or {},
@@ -295,40 +390,41 @@ def _register_services(hass: HomeAssistant) -> None:
         coord: PlanMyMealsCoordinator = hass.data[DOMAIN]["coordinator"]
         recipe_id = str(call.data.get("recipe_id") or "").strip()
         updated_by = str(call.data.get("updated_by") or "Home Assistant")
-        img_dir = Path(hass.config.path("www", IMG_DIR_NAME))
-        img_dir.mkdir(parents=True, exist_ok=True)
+        img_dir: Path = hass.data[DOMAIN].get("img_dir") or Path(
+            hass.config.path(".storage", DOMAIN, IMG_DIR_NAME)
+        )
         safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", recipe_id) or "img"
         fname = f"{safe_id}_{int(time.time())}.jpg"
         dest = img_dir / fname
 
         img_b64 = str(call.data.get("image_base64") or "").strip()
-        img_url_src = str(call.data.get("image_url_source") or "").strip()
+        if not img_b64:
+            return {"ok": False, "error": "Provide image_base64."}
 
-        if img_b64:
-            if "," in img_b64:
-                header, img_b64 = img_b64.split(",", 1)
-                if "png" in header.lower():
-                    fname = f"{safe_id}_{int(time.time())}.png"
-                    dest = img_dir / fname
-                elif "webp" in header.lower():
-                    fname = f"{safe_id}_{int(time.time())}.webp"
-                    dest = img_dir / fname
+        if "," in img_b64:
+            header, img_b64 = img_b64.split(",", 1)
+            if "png" in header.lower():
+                fname = f"{safe_id}_{int(time.time())}.png"
+                dest = img_dir / fname
+            elif "webp" in header.lower():
+                fname = f"{safe_id}_{int(time.time())}.webp"
+                dest = img_dir / fname
+        try:
             raw_bytes = base64.b64decode(img_b64)
-            await hass.async_add_executor_job(dest.write_bytes, raw_bytes)
-        elif img_url_src.startswith(("http://", "https://")):
-            session = async_get_clientsession(hass)
-            async with session.get(img_url_src, timeout=15) as resp:
-                resp.raise_for_status()
-                raw_bytes = await resp.read()
-            await hass.async_add_executor_job(dest.write_bytes, raw_bytes)
-        else:
-            return {"ok": False, "error": "Provide image_base64 or image_url_source."}
+        except Exception:
+            return {"ok": False, "error": "Invalid base64 image data."}
 
-        public_url = f"/local/{IMG_DIR_NAME}/{fname}"
+        def _write_image() -> None:
+            img_dir.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(raw_bytes)
+
+        await hass.async_add_executor_job(_write_image)
+
+        canonical_url = f"{IMAGE_API_PREFIX}{fname}"
         if recipe_id:
-            await hass.async_add_executor_job(coord.db.update_recipe_image, recipe_id, public_url, updated_by)
+            await hass.async_add_executor_job(coord.db.update_recipe_image, recipe_id, canonical_url, updated_by)
             await coord.async_request_refresh()
-        return {"ok": True, "image_url": public_url}
+        return {"ok": True, "image_url": sign_image_url(hass, canonical_url)}
 
     async def handle_sync_shopping_list(call: ServiceCall) -> ServiceResponse:
         coord: PlanMyMealsCoordinator = hass.data[DOMAIN]["coordinator"]

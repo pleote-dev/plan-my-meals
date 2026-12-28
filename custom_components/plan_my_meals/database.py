@@ -166,6 +166,62 @@ def _default_state(starter_recipes: list[dict[str, Any]], config: dict[str, Any]
     }
 
 
+def sanitize_rating(val: Any) -> int | None:
+    """Only accept integer ratings from 1 to 5; return None for empty or invalid values."""
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
+        return None
+    if 1 <= num <= 5:
+        return num
+    return None
+
+
+def _strip_auth_sig(url: Any) -> Any:
+    if isinstance(url, str) and url.startswith("/api/plan_my_meals/images/"):
+        return url.split("?", 1)[0]
+    return url
+
+
+def _sanitize_state_ratings_and_images(state: dict[str, Any]) -> None:
+    """Validate all recipe ratings (1..5 or None) and strip temporary auth signatures from image URLs."""
+    raw_ratings = state.get("recipeRatings")
+    clean_ratings: dict[str, int] = {}
+    if isinstance(raw_ratings, dict):
+        for rid, rval in raw_ratings.items():
+            clean = sanitize_rating(rval)
+            if clean is not None:
+                clean_ratings[str(rid)] = clean
+    state["recipeRatings"] = clean_ratings
+
+    for key in ("recipes", "customRecipes"):
+        items = state.get(key)
+        if isinstance(items, list):
+            for rec in items:
+                if not isinstance(rec, dict):
+                    continue
+                if "rating" in rec:
+                    rec["rating"] = sanitize_rating(rec.get("rating"))
+                if "image_url" in rec:
+                    rec["image_url"] = _strip_auth_sig(rec.get("image_url"))
+
+    plan = state.get("weeklyPlan")
+    if isinstance(plan, list):
+        for day in plan:
+            if not isinstance(day, dict):
+                continue
+            for meal_key in ("lunch", "dinner"):
+                meal = day.get(meal_key)
+                if not isinstance(meal, dict):
+                    continue
+                if "rating" in meal:
+                    meal["rating"] = sanitize_rating(meal.get("rating"))
+                if "image_url" in meal:
+                    meal["image_url"] = _strip_auth_sig(meal.get("image_url"))
+
+
 class PlanMyMealsDB:
     """Thread-safe SQLite store for Plan My Meals."""
 
@@ -362,6 +418,7 @@ class PlanMyMealsDB:
                     if isinstance(cr, dict) and cr.get("id"):
                         by_id[cr["id"]] = cr
                 merged["recipes"] = list(by_id.values())
+            _sanitize_state_ratings_and_images(merged)
             merged["kitchen"] = normalize_kitchen(merged.get("kitchen"))
             merged["updated_at"] = utc_now_iso()
             merged["updated_by"] = updated_by or merged.get("updated_by") or "Home Assistant"
@@ -462,8 +519,10 @@ class PlanMyMealsDB:
                 "nutrition": recipe_data.get("nutrition") if recipe_data.get("nutrition") is not None else existing.get("nutrition", {}),
                 "parent_recipe_id": recipe_data.get("parent_recipe_id", existing.get("parent_recipe_id")),
                 "variant_name": recipe_data.get("variant_name", existing.get("variant_name")),
-                "rating": recipe_data.get("rating", existing.get("rating")),
-                "image_url": recipe_data.get("image_url") if recipe_data.get("image_url") is not None else existing.get("image_url", ""),
+                "rating": sanitize_rating(recipe_data.get("rating", existing.get("rating"))),
+                "image_url": _strip_auth_sig(
+                    recipe_data.get("image_url") if recipe_data.get("image_url") is not None else existing.get("image_url", "")
+                ),
                 "source": recipe_data.get("source") or existing.get("source") or "app",
                 "created_by": recipe_data.get("created_by") or existing.get("created_by") or updated_by,
                 "created_at": existing.get("created_at") or now,
@@ -475,10 +534,12 @@ class PlanMyMealsDB:
                 recipes.append(merged)
             state["recipes"] = recipes
             state["customRecipes"] = [r for r in recipes if r.get("source") not in ("default", "starter")]
+            ratings = dict(state.get("recipeRatings") or {})
             if merged.get("rating") is not None:
-                ratings = dict(state.get("recipeRatings") or {})
                 ratings[rid] = merged["rating"]
-                state["recipeRatings"] = ratings
+            elif "rating" in recipe_data:
+                ratings.pop(rid, None)
+            state["recipeRatings"] = ratings
             self.save_state(state, updated_by=updated_by)
             return {"ok": True, "recipe": merged}
 
@@ -504,12 +565,12 @@ class PlanMyMealsDB:
     def rate_recipe(self, recipe_id: str, rating: int, updated_by: str = "Home Assistant") -> dict[str, Any]:
         with self._lock:
             state = self.get_state()
-            val = int(rating) if rating and int(rating) > 0 else None
+            val = sanitize_rating(rating)
             ratings = dict(state.get("recipeRatings") or {})
             if val is None:
                 ratings.pop(recipe_id, None)
             else:
-                ratings[recipe_id] = max(1, min(5, val))
+                ratings[recipe_id] = val
             state["recipeRatings"] = ratings
             for r in state.get("recipes") or []:
                 if r.get("id") == recipe_id:

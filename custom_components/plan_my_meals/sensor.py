@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -82,6 +84,9 @@ class MealTodaySensor(_BaseMealEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         meal, cost = self._today_meal()
+        img_url = meal.get("image_url")
+        if isinstance(img_url, str) and img_url.startswith(f"/api/{DOMAIN}/images/") and self.hass is not None:
+            img_url = async_sign_path(self.hass, urlsplit(img_url).path, timedelta(hours=24))
         return {
             "recipe_id": meal.get("id"),
             "category": meal.get("category"),
@@ -89,7 +94,7 @@ class MealTodaySensor(_BaseMealEntity):
             "time": meal.get("time"),
             "method": meal.get("method"),
             "rating": meal.get("rating"),
-            "image_url": meal.get("image_url"),
+            "image_url": img_url,
             "avg_cost_eur": cost.get(f"{self._meal_key}_avg_eur"),
             "min_cost_eur": cost.get(f"{self._meal_key}_min_eur"),
             "ingredients": meal.get("items") or [],

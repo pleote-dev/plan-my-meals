@@ -2890,7 +2890,7 @@
 
       async function loadLocaleDict(code) {
         if (i18nCache[code]) return i18nCache[code];
-        const v = encodeURIComponent(APP_UI_VERSION || "0.1.5");
+        const v = encodeURIComponent(APP_UI_VERSION || "0.1.7");
         const data = await fetchJsonWithFallback([
           `/plan_my_meals_static/locales/${encodeURIComponent(code)}.json?v=${v}`,
           `./locales/${encodeURIComponent(code)}.json?v=${v}`
@@ -2972,7 +2972,7 @@
       }
 
       async function initI18n() {
-        const v = encodeURIComponent(APP_UI_VERSION || "0.1.5");
+        const v = encodeURIComponent(APP_UI_VERSION || "0.1.7");
         const manifest = await fetchJsonWithFallback([
           `/plan_my_meals_static/locales/index.json?v=${v}`,
           `./locales/index.json?v=${v}`
@@ -3560,7 +3560,7 @@
         }
       }
 
-      const APP_UI_VERSION = "0.1.5";
+      const APP_UI_VERSION = "0.1.7";
 
       async function loadSharedState(notifyOnUpdate = false) {
         try {
@@ -3623,12 +3623,31 @@
         }
       }
 
+      const RECIPES_SENSOR_ID = "sensor.plan_my_meals_recipes_library";
+
+      function findRecipesSensor(hass) {
+        if (!hass || !hass.states) return null;
+        if (hass.states[RECIPES_SENSOR_ID]) return hass.states[RECIPES_SENSOR_ID];
+        for (const [eid, ent] of Object.entries(hass.states)) {
+          if (
+            eid.startsWith("sensor.plan_my_meals_") &&
+            ent &&
+            ent.attributes &&
+            typeof ent.attributes.updated_at === "string" &&
+            "updated_by" in ent.attributes
+          ) {
+            return ent;
+          }
+        }
+        return null;
+      }
+
       function checkSensorForRemoteChanges() {
         const hass = getHass();
-        if (!hass || !hass.states) return;
-        const sensor = hass.states[SHARED_SENSOR];
-        if (!sensor || !sensor.state || sensor.state === "unknown" || sensor.state === "unavailable") return;
-        if (state.updated_at && sensor.state > state.updated_at) {
+        const sensor = findRecipesSensor(hass);
+        const remoteUpdatedAt = sensor && sensor.attributes && sensor.attributes.updated_at;
+        if (!remoteUpdatedAt || typeof remoteUpdatedAt !== "string") return;
+        if (state.updated_at && remoteUpdatedAt > state.updated_at) {
           loadSharedState(true);
         }
       }
@@ -5374,12 +5393,12 @@
                 <div class="variant-drawer" role="menu">
                   <button type="button" class="variant-option ${active.id === base.id ? "active" : ""}" data-select-variant-parent="${esc(base.id)}" data-select-variant-id="${esc(base.id)}">
                     <span>${esc(t("recipes.original_label", { name: base.name }))}</span>
-                    <span>${base.rating ? `${base.rating}★` : ""}</span>
+                    <span>${base.rating ? `${esc(base.rating)}★` : ""}</span>
                   </button>
                   ${variants.map(v => `
                     <button type="button" class="variant-option ${active.id === v.id ? "active" : ""}" data-select-variant-parent="${esc(base.id)}" data-select-variant-id="${esc(v.id)}">
                       <span>🔀 ${esc(v.variant_name || v.name)}${v.source === "jarvis_hermes" ? " · 🤖" : ""}</span>
-                      <span>${v.rating ? `${v.rating}★` : ""}</span>
+                      <span>${v.rating ? `${esc(v.rating)}★` : ""}</span>
                     </button>
                   `).join("")}
                   <button type="button" class="variant-option variant-create-opt" data-create-variant-for="${esc(base.id)}">
@@ -5696,7 +5715,7 @@
           <button type="button" class="picker-item" data-pick-recipe="${esc(r.id)}">
             <div class="picker-item-top">
               <span>${esc(r.name)}${r.variant_name ? ` (${esc(r.variant_name)})` : ""}</span>
-              <span class="cat-tag">${r.rating ? `${r.rating}★ · ` : ""}${esc(tCategory(r.category))} · ${esc(r.time)}</span>
+              <span class="cat-tag">${r.rating ? `${esc(r.rating)}★ · ` : ""}${esc(tCategory(r.category))} · ${esc(r.time)}</span>
             </div>
             ${(costBadge || appBadges) ? `<div class="picker-item-meta-row">${costBadge}${appBadges}</div>` : ""}
             <div class="picker-item-sub">${esc(formatMealItemsPreview(r.items))}</div>
