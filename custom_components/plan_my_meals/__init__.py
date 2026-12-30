@@ -8,6 +8,7 @@ from datetime import timedelta
 import json
 import logging
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -86,6 +87,21 @@ def sign_image_url(hass: HomeAssistant, url: Any) -> Any:
     return async_sign_path(hass, clean_path, IMAGE_URL_EXPIRATION)
 
 
+_MEAL_SLOTS = ("breakfast", "lunch", "lunchDessert", "dinner", "dinnerDessert")
+
+
+def _sign_plan_days(hass: HomeAssistant, plan: Any) -> None:
+    if not isinstance(plan, list):
+        return
+    for day in plan:
+        if not isinstance(day, dict):
+            continue
+        for meal_key in _MEAL_SLOTS:
+            meal = day.get(meal_key)
+            if isinstance(meal, dict) and meal.get("image_url"):
+                meal["image_url"] = sign_image_url(hass, meal["image_url"])
+
+
 def sign_state_images(hass: HomeAssistant, state: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of state with authenticated recipe image URLs signed."""
     out = deepcopy(state)
@@ -95,15 +111,11 @@ def sign_state_images(hass: HomeAssistant, state: dict[str, Any]) -> dict[str, A
             for rec in items:
                 if isinstance(rec, dict) and rec.get("image_url"):
                     rec["image_url"] = sign_image_url(hass, rec["image_url"])
-    plan = out.get("weeklyPlan")
-    if isinstance(plan, list):
-        for day in plan:
-            if not isinstance(day, dict):
-                continue
-            for meal_key in ("lunch", "dinner"):
-                meal = day.get(meal_key)
-                if isinstance(meal, dict) and meal.get("image_url"):
-                    meal["image_url"] = sign_image_url(hass, meal["image_url"])
+    _sign_plan_days(hass, out.get("weeklyPlan"))
+    weeks = out.get("weeks")
+    if isinstance(weeks, dict):
+        for wplan in weeks.values():
+            _sign_plan_days(hass, wplan)
     return out
 
 
@@ -122,22 +134,23 @@ class _PlanMyMealsImageView(HomeAssistantView):
         safe_name = Path(filename).name
         if not safe_name or safe_name != filename or not re.fullmatch(r"[A-Za-z0-9._-]+", safe_name):
             return web.Response(status=400, text="Invalid filename")
-        base_dir = self._img_dir.resolve()
-        file_path = (base_dir / safe_name).resolve()
-        try:
-            file_path.relative_to(base_dir)
-        except ValueError:
-            return web.Response(status=403, text="Forbidden")
 
-        def _read_image() -> bytes | None:
+        def _read_image() -> tuple[int, bytes | None, str]:
+            base_dir = self._img_dir.resolve()
+            file_path = (base_dir / safe_name).resolve()
+            try:
+                file_path.relative_to(base_dir)
+            except ValueError:
+                return 403, None, ""
             if not file_path.is_file():
-                return None
-            return file_path.read_bytes()
+                return 404, None, ""
+            return 200, file_path.read_bytes(), file_path.suffix.lower()
 
-        raw = await hass.async_add_executor_job(_read_image)
-        if raw is None:
+        status, raw, ext = await hass.async_add_executor_job(_read_image)
+        if status == 403:
+            return web.Response(status=403, text="Forbidden")
+        if status != 200 or raw is None:
             return web.Response(status=404, text="Not found")
-        ext = file_path.suffix.lower()
         ctype = {
             ".png": "image/png",
             ".webp": "image/webp",
@@ -209,11 +222,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     db_path = Path(hass.config.path(".storage", DOMAIN, "plan_my_meals.db"))
     legacy_path = Path(hass.config.path(LEGACY_STATE_PATH))
     img_dir = Path(hass.config.path(".storage", DOMAIN, IMG_DIR_NAME))
+    legacy_www_img_dir = Path(hass.config.path("www", IMG_DIR_NAME))
     cfg = _public_config(entry)
 
     def _create_and_init_db() -> PlanMyMealsDB:
+        # One-time migration of photos uploaded in <=0.1.6 from /config/www/plan_my_meals_img
+        if legacy_www_img_dir.is_dir():
+            img_dir.mkdir(parents=True, exist_ok=True)
+            for item in list(legacy_www_img_dir.iterdir()):
+                if not item.is_file():
+                    continue
+                dst = img_dir / item.name
+                try:
+                    if not dst.exists():
+                        shutil.move(str(item), str(dst))
+                    else:
+                        item.unlink()
+                except OSError as err:
+                    _LOGGER.warning("Could not migrate legacy photo %s: %s", item.name, err)
+            try:
+                if not any(legacy_www_img_dir.iterdir()):
+                    legacy_www_img_dir.rmdir()
+            except OSError:
+                pass
+
         instance = PlanMyMealsDB(db_path=db_path, legacy_state_path=legacy_path)
         instance.initialize(cfg)
+        instance.migrate_legacy_image_urls()
         return instance
 
     db = await hass.async_add_executor_job(_create_and_init_db)

@@ -179,10 +179,40 @@ def sanitize_rating(val: Any) -> int | None:
     return None
 
 
+_MEAL_SLOTS = ("breakfast", "lunch", "lunchDessert", "dinner", "dinnerDessert")
+
+
 def _strip_auth_sig(url: Any) -> Any:
     if isinstance(url, str) and url.startswith("/api/plan_my_meals/images/"):
         return url.split("?", 1)[0]
     return url
+
+
+def _rewrite_legacy_img_url(url: Any) -> Any:
+    if not isinstance(url, str):
+        return url
+    for prefix in ("/local/plan_my_meals_img/", "/local/meals_img/"):
+        if url.startswith(prefix):
+            fname = Path(url[len(prefix):].split("?", 1)[0]).name
+            if fname:
+                return f"/api/plan_my_meals/images/{fname}"
+    return _strip_auth_sig(url)
+
+
+def _sanitize_plan_days(plan: Any) -> None:
+    if not isinstance(plan, list):
+        return
+    for day in plan:
+        if not isinstance(day, dict):
+            continue
+        for meal_key in _MEAL_SLOTS:
+            meal = day.get(meal_key)
+            if not isinstance(meal, dict):
+                continue
+            if "rating" in meal:
+                meal["rating"] = sanitize_rating(meal.get("rating"))
+            if "image_url" in meal:
+                meal["image_url"] = _strip_auth_sig(meal.get("image_url"))
 
 
 def _sanitize_state_ratings_and_images(state: dict[str, Any]) -> None:
@@ -207,19 +237,11 @@ def _sanitize_state_ratings_and_images(state: dict[str, Any]) -> None:
                 if "image_url" in rec:
                     rec["image_url"] = _strip_auth_sig(rec.get("image_url"))
 
-    plan = state.get("weeklyPlan")
-    if isinstance(plan, list):
-        for day in plan:
-            if not isinstance(day, dict):
-                continue
-            for meal_key in ("lunch", "dinner"):
-                meal = day.get(meal_key)
-                if not isinstance(meal, dict):
-                    continue
-                if "rating" in meal:
-                    meal["rating"] = sanitize_rating(meal.get("rating"))
-                if "image_url" in meal:
-                    meal["image_url"] = _strip_auth_sig(meal.get("image_url"))
+    _sanitize_plan_days(state.get("weeklyPlan"))
+    weeks = state.get("weeks")
+    if isinstance(weeks, dict):
+        for wplan in weeks.values():
+            _sanitize_plan_days(wplan)
 
 
 class PlanMyMealsDB:
@@ -255,6 +277,39 @@ class PlanMyMealsDB:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def migrate_legacy_image_urls(self) -> bool:
+        """Rewrite legacy /local/plan_my_meals_img/ (and /local/meals_img/) links to /api/plan_my_meals/images/."""
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM state_kv WHERE key = 'main'").fetchone()
+            if not row:
+                return False
+            raw_val = row["value"]
+            if "/local/plan_my_meals_img/" not in raw_val and "/local/meals_img/" not in raw_val:
+                return False
+            state = json.loads(raw_val)
+            changed = False
+
+            def _rewrite_rec(obj: Any) -> None:
+                nonlocal changed
+                if isinstance(obj, dict) and obj.get("image_url"):
+                    new_u = _rewrite_legacy_img_url(obj["image_url"])
+                    if new_u != obj["image_url"]:
+                        obj["image_url"] = new_u
+                        changed = True
+
+            for key in ("recipes", "customRecipes"):
+                for rec in (state.get(key) or []):
+                    _rewrite_rec(rec)
+            for plan in [state.get("weeklyPlan"), *list((state.get("weeks") or {}).values())]:
+                if isinstance(plan, list):
+                    for day in plan:
+                        if isinstance(day, dict):
+                            for slot in _MEAL_SLOTS:
+                                _rewrite_rec(day.get(slot))
+            if changed:
+                self._save_raw(state)
+            return changed
 
     def _load_starter_recipes(self) -> list[dict[str, Any]]:
         if self.starter_recipes_path and self.starter_recipes_path.exists():

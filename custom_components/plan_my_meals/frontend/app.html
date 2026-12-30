@@ -2890,7 +2890,7 @@
 
       async function loadLocaleDict(code) {
         if (i18nCache[code]) return i18nCache[code];
-        const v = encodeURIComponent(APP_UI_VERSION || "0.1.7");
+        const v = encodeURIComponent(APP_UI_VERSION || "0.1.8");
         const data = await fetchJsonWithFallback([
           `/plan_my_meals_static/locales/${encodeURIComponent(code)}.json?v=${v}`,
           `./locales/${encodeURIComponent(code)}.json?v=${v}`
@@ -2972,7 +2972,7 @@
       }
 
       async function initI18n() {
-        const v = encodeURIComponent(APP_UI_VERSION || "0.1.7");
+        const v = encodeURIComponent(APP_UI_VERSION || "0.1.8");
         const manifest = await fetchJsonWithFallback([
           `/plan_my_meals_static/locales/index.json?v=${v}`,
           `./locales/index.json?v=${v}`
@@ -3461,10 +3461,107 @@
         };
       }
 
+      const SIGNED_IMAGE_PREFIX = "/api/plan_my_meals/images/";
+      const SIGNED_IMAGE_REFRESH_MS = 6 * 60 * 60 * 1000; // Refresh signed URLs every 6h (<24h TTL)
+      let lastSignedImageRefreshAt = 0;
+
+      function stripSignedImagesFromPlan(plan) {
+        if (!Array.isArray(plan)) return plan;
+        const slots = ["breakfast", "lunch", "lunchDessert", "dinner", "dinnerDessert"];
+        return plan.map(day => {
+          if (!day || typeof day !== "object") return day;
+          const next = { ...day };
+          for (const slot of slots) {
+            if (next[slot] && typeof next[slot] === "object" && typeof next[slot].image_url === "string" && next[slot].image_url.startsWith(SIGNED_IMAGE_PREFIX)) {
+              next[slot] = { ...next[slot], image_url: "" };
+            }
+          }
+          return next;
+        });
+      }
+
+      function stripSignedImagesForStorage(payload) {
+        if (!payload || typeof payload !== "object") return payload;
+        const copy = { ...payload };
+        const cleanList = (arr) => Array.isArray(arr)
+          ? arr.map(r => (r && typeof r === "object" && typeof r.image_url === "string" && r.image_url.startsWith(SIGNED_IMAGE_PREFIX))
+              ? { ...r, image_url: "" }
+              : r)
+          : arr;
+        copy.recipes = cleanList(copy.recipes);
+        copy.customRecipes = cleanList(copy.customRecipes);
+        copy.weeklyPlan = stripSignedImagesFromPlan(copy.weeklyPlan);
+        if (copy.weeks && typeof copy.weeks === "object") {
+          const cleanWeeks = {};
+          for (const [wk, wp] of Object.entries(copy.weeks)) {
+            cleanWeeks[wk] = stripSignedImagesFromPlan(wp);
+          }
+          copy.weeks = cleanWeeks;
+        }
+        return copy;
+      }
+
+      function syncImageUrlsFromRemote(remote) {
+        if (!remote || typeof remote !== "object") return false;
+        const imgById = new Map();
+        const collect = (arr) => {
+          if (!Array.isArray(arr)) return;
+          for (const r of arr) {
+            if (r && typeof r === "object" && r.id && typeof r.image_url === "string") {
+              imgById.set(r.id, r.image_url);
+            }
+          }
+        };
+        collect(remote.recipes);
+        collect(remote.customRecipes);
+
+        let updated = false;
+        const applyToList = (arr) => {
+          if (!Array.isArray(arr)) return;
+          for (const r of arr) {
+            if (r && typeof r === "object" && r.id && imgById.has(r.id)) {
+              const fresh = imgById.get(r.id);
+              if (r.image_url !== fresh) {
+                r.image_url = fresh;
+                updated = true;
+              }
+            }
+          }
+        };
+        const applyToPlan = (plan) => {
+          if (!Array.isArray(plan)) return;
+          const slots = ["breakfast", "lunch", "lunchDessert", "dinner", "dinnerDessert"];
+          for (const day of plan) {
+            if (!day || typeof day !== "object") continue;
+            for (const slot of slots) {
+              const m = day[slot];
+              if (m && typeof m === "object" && m.id && imgById.has(m.id)) {
+                const fresh = imgById.get(m.id);
+                if (m.image_url !== fresh) {
+                  m.image_url = fresh;
+                  updated = true;
+                }
+              }
+            }
+          }
+        };
+        applyToList(state.recipes);
+        applyToList(state.customRecipes);
+        applyToPlan(state.weeklyPlan);
+        if (state.weeks && typeof state.weeks === "object") {
+          for (const wp of Object.values(state.weeks)) applyToPlan(wp);
+        }
+        if (detailRecipe && detailRecipe.id && imgById.has(detailRecipe.id)) {
+          detailRecipe.image_url = imgById.get(detailRecipe.id);
+        }
+        return updated;
+      }
+
       function saveLocal() {
         try {
+          const clean = stripSignedImagesForStorage(buildSharedPayload());
           localStorage.setItem(STORAGE_KEY, JSON.stringify({
-            ...buildSharedPayload(),
+            ...clean,
             theme: state.theme
           }));
         } catch (e) {
@@ -3549,7 +3646,7 @@
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) {
-            const parsed = JSON.parse(raw);
+            const parsed = stripSignedImagesForStorage(JSON.parse(raw));
             if (parsed.theme === "light" || parsed.theme === "dark") state.theme = parsed.theme;
             adoptStateData(parsed);
           }
@@ -3560,7 +3657,7 @@
         }
       }
 
-      const APP_UI_VERSION = "0.1.7";
+      const APP_UI_VERSION = "0.1.8";
 
       async function loadSharedState(notifyOnUpdate = false) {
         try {
@@ -3592,6 +3689,7 @@
           const localTs = state.updated_at || "";
           const remoteCount = Array.isArray(remote.recipes) ? remote.recipes.length : 0;
           const localCount = Array.isArray(state.recipes) ? state.recipes.length : 0;
+          lastSignedImageRefreshAt = Date.now();
           if (!localTs || remoteTs > localTs || remoteCount > localCount) {
             adoptStateData(remote);
             saveLocal();
@@ -3602,10 +3700,15 @@
             }
             return true;
           }
+          const imgsUpdated = syncImageUrlsFromRemote(remote);
           sharedSynced = true;
-          renderShoppingOptionsUI();
-          updateSyncMetaUI();
-          return false;
+          if (imgsUpdated) {
+            renderAll();
+          } else {
+            renderShoppingOptionsUI();
+            updateSyncMetaUI();
+          }
+          return imgsUpdated;
         } catch (e) {
           return false;
         }
@@ -3644,6 +3747,10 @@
 
       function checkSensorForRemoteChanges() {
         const hass = getHass();
+        if (hass && lastSignedImageRefreshAt && (Date.now() - lastSignedImageRefreshAt) >= SIGNED_IMAGE_REFRESH_MS) {
+          loadSharedState(false);
+          return;
+        }
         const sensor = findRecipesSensor(hass);
         const remoteUpdatedAt = sensor && sensor.attributes && sensor.attributes.updated_at;
         if (!remoteUpdatedAt || typeof remoteUpdatedAt !== "string") return;
