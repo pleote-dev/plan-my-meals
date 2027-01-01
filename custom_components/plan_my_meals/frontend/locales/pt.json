@@ -92,7 +92,10 @@
     "repeat_breakfast_btn": "📌 Seg–Sex",
     "repeat_breakfast_title": "Repetir este pequeno-almoço de Segunda a Sexta",
     "unlock_title": "Desbloquear refeição",
-    "lock_title": "Fixar refeição (não muda ao gerar semana)"
+    "lock_title": "Fixar refeição (não muda ao gerar semana)",
+    "meal_servings_title": "Pessoas para esta refeição (predefinido ao valor global)",
+    "meal_servings_custom": "Personalizado para esta refeição",
+    "meal_servings_reset": "Repor global ({count})"
   },
   "shopping": {
     "title": "Ingredientes da Semana por Corredor",
@@ -354,7 +357,17 @@
     "no_steps": "Ainda sem passos detalhados. Seleciona acima os eletrodomésticos e acessórios para esta receita e clica no botão abaixo para gerar o guia de confeção e tempos de cozedura.",
     "prep_chip": "🔪 Prep: {val}",
     "cook_chip": "🔥 Cozedura: {val}",
-    "total_chip": "⏱️ Total: {val}"
+    "total_chip": "⏱️ Total: {val}",
+    "adapt_title": "✨ Adaptar / Regerar Passos com IA",
+    "adapt_prompt_label": "Instruções / condicionantes para a IA (editável)",
+    "adapt_prompt_placeholder": "Ex.: Sem lactose, versão mais rápida (20 min), substituir natas por iogurte grego...",
+    "adapt_missing_chips": "Clica num ingrediente se estiver em falta / para substituir:",
+    "adapt_btn_run": "✨ Gerar com IA",
+    "adapt_ctx_equip_changed": "Equipamento alterado: usar {now} (antes: {prev}).",
+    "adapt_ctx_equip_use": "Usar equipamento: {now}.",
+    "adapt_ctx_servings": "Ajustar quantidades e tempos de confeção para {count} pessoas.",
+    "adapt_ctx_missing_prefix": "Sem {name} (sugerir substituto).",
+    "adapt_ctx_default": "Adaptar os passos de preparação de forma clara para o equipamento selecionado."
   },
   "new_week_dialog": {
     "title": "Nova Semana",

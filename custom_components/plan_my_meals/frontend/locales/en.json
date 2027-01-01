@@ -92,7 +92,10 @@
     "repeat_breakfast_btn": "📌 Mon–Fri",
     "repeat_breakfast_title": "Repeat this breakfast from Monday to Friday",
     "unlock_title": "Unlock meal",
-    "lock_title": "Lock meal (kept when generating week)"
+    "lock_title": "Lock meal (kept when generating week)",
+    "meal_servings_title": "People for this meal (defaults to global setting)",
+    "meal_servings_custom": "Custom for this meal",
+    "meal_servings_reset": "Reset to global ({count})"
   },
   "shopping": {
     "title": "Weekly Ingredients by Aisle",
@@ -354,7 +357,17 @@
     "no_steps": "No detailed steps yet. Select the appliances and accessories above and click the button below to generate the cooking guide and times.",
     "prep_chip": "🔪 Prep: {val}",
     "cook_chip": "🔥 Cook: {val}",
-    "total_chip": "⏱️ Total: {val}"
+    "total_chip": "⏱️ Total: {val}",
+    "adapt_title": "✨ Adapt / Regenerate Steps with AI",
+    "adapt_prompt_label": "Adaptation instructions / constraints (editable)",
+    "adapt_prompt_placeholder": "e.g. Make it lactose-free, faster (20 min), replace cream with Greek yogurt...",
+    "adapt_missing_chips": "Tap an ingredient to mark it as missing / substitute:",
+    "adapt_btn_run": "✨ Generate with AI",
+    "adapt_ctx_equip_changed": "Equipment changed: use {now} (was {prev}).",
+    "adapt_ctx_equip_use": "Use equipment: {now}.",
+    "adapt_ctx_servings": "Adapt quantities and cooking times for {count} people.",
+    "adapt_ctx_missing_prefix": "Missing ingredient (suggest substitute): {name}.",
+    "adapt_ctx_default": "Adapt preparation steps clearly for the selected equipment."
   },
   "new_week_dialog": {
     "title": "New Week",

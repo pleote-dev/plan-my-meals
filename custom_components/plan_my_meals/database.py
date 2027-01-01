@@ -199,6 +199,28 @@ def _rewrite_legacy_img_url(url: Any) -> Any:
     return _strip_auth_sig(url)
 
 
+def _sanitize_meal_servings(val: Any) -> int | None:
+    """Validate optional per-meal servings override (1..20); return None for default."""
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
+        return None
+    if 1 <= num <= 20:
+        return num
+    return None
+
+
+def _meal_servings(meal: dict[str, Any] | None, default_servings: int) -> int:
+    """Return effective servings for a specific meal (falls back to global default)."""
+    if isinstance(meal, dict):
+        override = _sanitize_meal_servings(meal.get("servings"))
+        if override is not None:
+            return override
+    return max(1, int(default_servings or DEFAULT_SERVINGS))
+
+
 def _sanitize_plan_days(plan: Any) -> None:
     if not isinstance(plan, list):
         return
@@ -213,6 +235,12 @@ def _sanitize_plan_days(plan: Any) -> None:
                 meal["rating"] = sanitize_rating(meal.get("rating"))
             if "image_url" in meal:
                 meal["image_url"] = _strip_auth_sig(meal.get("image_url"))
+            if "servings" in meal:
+                clean_s = _sanitize_meal_servings(meal.get("servings"))
+                if clean_s is None:
+                    meal.pop("servings", None)
+                else:
+                    meal["servings"] = clean_s
 
 
 def _sanitize_state_ratings_and_images(state: dict[str, Any]) -> None:
@@ -723,6 +751,8 @@ class PlanMyMealsDB:
                 close = difflib.get_close_matches(q, names, n=1, cutoff=0.55)
                 if close:
                     matched = recipes[names.index(close[0])]
+            old_meal = plan[day_index].get(meal_key) if isinstance(plan[day_index], dict) else None
+            old_servings = _sanitize_meal_servings(old_meal.get("servings")) if isinstance(old_meal, dict) else None
             if matched:
                 new_meal = dict(matched)
                 new_meal["locked"] = True
@@ -735,6 +765,8 @@ class PlanMyMealsDB:
                     "items": [],
                     "locked": True,
                 }
+            if old_servings is not None:
+                new_meal["servings"] = old_servings
             plan[day_index][meal_key] = new_meal
             state["weeklyPlan"] = plan
             self.save_state(state, updated_by=updated_by)
@@ -960,6 +992,7 @@ class PlanMyMealsDB:
                         priced += 1
                 day_entry[f"{key}_avg_eur"] = round(m_avg, 2) if priced else None
                 day_entry[f"{key}_min_eur"] = round(m_min, 2) if priced else None
+                day_entry[f"{key}_servings"] = _meal_servings(meal, servings)
                 day_entry[f"{key}_priced"] = priced
                 day_entry[f"{key}_total"] = len(seen)
                 if priced:
@@ -995,6 +1028,7 @@ class PlanMyMealsDB:
         for idx, day_obj in enumerate(state.get("weeklyPlan") or []):
             for key in ("lunch", "dinner"):
                 meal = day_obj.get(key) or {}
+                meal_servings = _meal_servings(meal, servings)
                 for raw in meal.get("items") or []:
                     if isinstance(raw, str):
                         name, qty, unit = raw.strip(), None, ""
@@ -1013,7 +1047,7 @@ class PlanMyMealsDB:
                     if idx < len(DAYS_SHORT) and DAYS_SHORT[idx] not in entry["days"]:
                         entry["days"].append(DAYS_SHORT[idx])
                     if isinstance(qty, (int, float)):
-                        scaled = (float(qty) * servings) / max(1, base_servings)
+                        scaled = (float(qty) * meal_servings) / max(1, base_servings)
                         u = unit or "un"
                         entry["units"][u] = entry["units"].get(u, 0.0) + scaled
 

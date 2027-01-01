@@ -172,6 +172,26 @@
       justify-content: center;
     }
     .servings-btn:hover { background: var(--border); }
+    .meal-servings {
+      display: inline-flex; align-items: center; gap: 2px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 999px; padding: 1px 4px; font-size: 0.74rem; font-weight: 600;
+      color: var(--text-muted); margin-left: auto;
+    }
+    .meal-servings.is-custom {
+      border-color: var(--primary); color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 12%, transparent);
+    }
+    .meal-servings button {
+      border: none; background: transparent; color: inherit; cursor: pointer;
+      width: 20px; height: 20px; border-radius: 50%; display: inline-flex;
+      align-items: center; justify-content: center; font-weight: 700; font-size: 0.82rem; padding: 0;
+    }
+    .meal-servings button:hover { background: var(--border); }
+    .detail-servings-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
 
     .btn {
       display: inline-flex;
@@ -2731,6 +2751,28 @@
     </div>
   </dialog>
 
+  <!-- DIALOG: AI ADAPT / REGENERATE STEPS PROMPT -->
+  <dialog id="aiAdaptDialog" aria-labelledby="aiAdaptTitle" style="max-width:540px; width:94vw;">
+    <div class="dialog-header">
+      <h3 id="aiAdaptTitle" data-i18n="detail_dialog.adapt_title">✨ Adaptar / Regerar Passos com IA</h3>
+      <button type="button" class="btn btn-icon btn-sm" data-close-dialog="aiAdaptDialog" aria-label="Fechar" data-i18n-aria="common.close">✕</button>
+    </div>
+    <div class="dialog-body" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="form-field" style="margin:0;">
+        <label for="aiAdaptPrompt" data-i18n="detail_dialog.adapt_prompt_label">Instruções / condicionantes para a IA (editável)</label>
+        <textarea class="input" id="aiAdaptPrompt" rows="4" style="resize:vertical; min-height:92px;" data-i18n-placeholder="detail_dialog.adapt_prompt_placeholder" placeholder="Ex.: Sem lactose, mais rápido, substituir ingrediente em falta..."></textarea>
+      </div>
+      <div id="aiAdaptIngWrap" class="form-field" style="margin:0;">
+        <label style="font-size:0.78rem; color:var(--text-muted);" data-i18n="detail_dialog.adapt_missing_chips">Clica num ingrediente se estiver em falta / para substituir:</label>
+        <div id="aiAdaptIngChips" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+      </div>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="btn" data-close-dialog="aiAdaptDialog" data-i18n="common.cancel">Cancelar</button>
+      <button type="button" class="btn btn-ai" id="btnAiAdaptRun" data-i18n="detail_dialog.adapt_btn_run">✨ Gerar com IA</button>
+    </div>
+  </dialog>
+
   <!-- DIALOG: SHOPPING & SUPERMARKET PRICE OPTIONS -->
   <dialog id="shoppingOptionsDialog" aria-labelledby="shoppingOptionsTitle">
     <div class="dialog-header">
@@ -2890,7 +2932,7 @@
 
       async function loadLocaleDict(code) {
         if (i18nCache[code]) return i18nCache[code];
-        const v = encodeURIComponent(APP_UI_VERSION || "0.1.8");
+        const v = encodeURIComponent(APP_UI_VERSION || "0.1.9");
         const data = await fetchJsonWithFallback([
           `/plan_my_meals_static/locales/${encodeURIComponent(code)}.json?v=${v}`,
           `./locales/${encodeURIComponent(code)}.json?v=${v}`
@@ -2972,7 +3014,7 @@
       }
 
       async function initI18n() {
-        const v = encodeURIComponent(APP_UI_VERSION || "0.1.8");
+        const v = encodeURIComponent(APP_UI_VERSION || "0.1.9");
         const manifest = await fetchJsonWithFallback([
           `/plan_my_meals_static/locales/index.json?v=${v}`,
           `./locales/index.json?v=${v}`
@@ -3292,17 +3334,25 @@
         return unit ? `${numStr} ${unit}` : numStr;
       }
 
-      function scaleQty(qty) {
-        if (qty === null || qty === undefined) return null;
-        return (qty * state.servings) / BASE_SERVINGS;
+      function getMealServings(meal) {
+        if (meal && typeof meal.servings === "number" && Number.isFinite(meal.servings) && meal.servings >= 1 && meal.servings <= 20) {
+          return Math.round(meal.servings);
+        }
+        return state.servings;
       }
 
-      function formatMealItemsPreview(items) {
+      function scaleQty(qty, servingsOverride = null) {
+        if (qty === null || qty === undefined) return null;
+        const eff = (typeof servingsOverride === "number" && servingsOverride >= 1) ? servingsOverride : state.servings;
+        return (qty * eff) / BASE_SERVINGS;
+      }
+
+      function formatMealItemsPreview(items, servingsOverride = null) {
         if (!Array.isArray(items) || !items.length) return "Sem ingredientes associados";
         return items.map(raw => {
           const it = normalizeItem(raw);
           if (!it.name) return "";
-          const scaled = scaleQty(it.qty);
+          const scaled = scaleQty(it.qty, servingsOverride);
           const qStr = formatQuantity(scaled, it.unit);
           return qStr ? `${it.name} (${qStr})` : it.name;
         }).filter(Boolean).join(" · ");
@@ -3657,7 +3707,7 @@
         }
       }
 
-      const APP_UI_VERSION = "0.1.8";
+      const APP_UI_VERSION = "0.1.9";
 
       async function loadSharedState(notifyOnUpdate = false) {
         try {
@@ -4237,7 +4287,24 @@
         const otherKey = mealKey === "lunch" ? "dinner" : (mealKey === "dinner" ? "lunch" : null);
         const otherCat = otherKey ? (state.weeklyPlan[dayIdx][otherKey]?.category || null) : null;
         const next = pickSmartRecipe(usedIds, otherCat, mType, null, dayIdx >= 5);
-        state.weeklyPlan[dayIdx][mealKey] = { ...next, locked: false };
+        const keptServings = (cur && typeof cur.servings === "number") ? cur.servings : undefined;
+        state.weeklyPlan[dayIdx][mealKey] = keptServings !== undefined
+          ? { ...next, locked: false, servings: keptServings }
+          : { ...next, locked: false };
+        scheduleSharedSave();
+        renderAll();
+      }
+
+      function adjustMealServings(dayIdx, mealKey, delta) {
+        const meal = state.weeklyPlan[dayIdx] && state.weeklyPlan[dayIdx][mealKey];
+        if (!meal) return;
+        const cur = getMealServings(meal);
+        const next = Math.max(1, Math.min(20, cur + delta));
+        if (next === state.servings) {
+          delete meal.servings;
+        } else {
+          meal.servings = next;
+        }
         scheduleSharedSave();
         renderAll();
       }
@@ -4257,6 +4324,7 @@
         state.weeklyPlan.forEach((d, idx) => {
           getActiveDaySlots(d).forEach(meal => {
             if (!meal || !Array.isArray(meal.items)) return;
+            const mealServings = getMealServings(meal);
             meal.items.forEach(rawItem => {
               const it = normalizeItem(rawItem);
               if (!it.name) return;
@@ -4275,7 +4343,7 @@
               entry.count += 1;
               entry.days.add(DAYS_SHORT[idx]);
               if (it.qty !== null) {
-                const scaled = scaleQty(it.qty);
+                const scaled = scaleQty(it.qty, mealServings);
                 const u = it.unit || "un";
                 entry.totalsByUnit.set(u, (entry.totalsByUnit.get(u) || 0) + scaled);
               }
@@ -4955,10 +5023,15 @@
         }
         const locked = Boolean(meal.locked);
         const guide = getRecipeGuide(meal);
-        const itemsText = formatMealItemsPreview(meal.items);
+        const effServings = getMealServings(meal);
+        const isCustomServings = typeof meal.servings === "number" && meal.servings !== state.servings;
+        const itemsText = formatMealItemsPreview(meal.items, effServings);
         const rating = getRecipeRating(meal);
         const nut = getRecipeNutrition(meal);
         const nutStr = nut.kcal ? `${nut.kcal} kcal · ${nut.protein_g}g P · ${nut.fiber_g}g F` : "";
+        const servTitle = isCustomServings
+          ? `${t("planner.meal_servings_custom")} (${effServings}) · ${t("planner.meal_servings_title")}`
+          : t("planner.meal_servings_title");
         return `
           <div class="meal-box ${locked ? "locked" : ""} ${compact ? "compact-slot" : ""}">
             <div class="meal-top">
@@ -4978,6 +5051,11 @@
               <button type="button" class="btn btn-sm" data-action="swap" data-day="${dayIdx}" data-meal="${mealKey}" title="${esc(t("planner.swap_title"))}">🔄</button>
               ${mealKey === "breakfast" ? `<button type="button" class="btn btn-sm" data-action="repeat-breakfast" data-day="${dayIdx}" title="${esc(t("planner.repeat_breakfast_title"))}">${esc(t("planner.repeat_breakfast_btn"))}</button>` : ""}
               <button type="button" class="btn btn-sm ${locked ? "is-locked" : ""}" data-action="lock" data-day="${dayIdx}" data-meal="${mealKey}" title="${esc(locked ? t("planner.unlock_title") : t("planner.lock_title"))}">${locked ? "🔒" : "🔓"}</button>
+              <span class="meal-servings ${isCustomServings ? "is-custom" : ""}" title="${esc(servTitle)}">
+                <button type="button" data-action="servings-dec" data-day="${dayIdx}" data-meal="${mealKey}" aria-label="−">−</button>
+                <span>👥${effServings}</span>
+                <button type="button" data-action="servings-inc" data-day="${dayIdx}" data-meal="${mealKey}" aria-label="+">+</button>
+              </span>
             </div>
           </div>
         `;
@@ -6851,12 +6929,15 @@
         if (Array.isArray(steps)) {
           lines = steps.map(s => String(s || "").trim()).filter(Boolean);
         } else {
-          const s = String(steps || "").trim();
+          let s = String(steps || "").trim();
           if (!s) return "";
-          const normalized = !s.includes("\n")
-            ? s.replace(/\s+(?=\d+\.\s)/g, "\n")
-            : s;
-          lines = normalized
+          // Heal accidental line breaks right after Bimby/Thermomix speed terms ("vel\n5." -> "vel 5.")
+          s = s.replace(/\b(vel\.?|velocidade|speed)\s*\n+\s*(\d+(?:[.,]\d+)?\.?)/gi, "$1 $2");
+          if (!s.includes("\n")) {
+            // Split only before numbered steps preceded by sentence punctuation and followed by uppercase text
+            s = s.replace(/([.!?;:])\s+(?=\d+\.\s+(?=[A-ZÀ-Ú]))/g, "$1\n");
+          }
+          lines = s
             .split(/\n+/)
             .map(line => line.trim())
             .filter(Boolean);
@@ -6875,8 +6956,19 @@
           .join("");
       }
 
-      function openDetail(rec) {
+      let detailSlotCtx = null;
+      let detailServings = null;
+
+      function openDetail(rec, slotCtx = null) {
         if (!rec) return;
+        if (slotCtx !== undefined && slotCtx !== null) {
+          detailSlotCtx = slotCtx;
+          detailServings = getMealServings(rec);
+        } else if (!detailSlotCtx || !detailRecipe || detailRecipe.id !== rec.id) {
+          detailSlotCtx = null;
+          detailServings = getMealServings(rec);
+        }
+        const effServings = (typeof detailServings === "number" && detailServings >= 1) ? detailServings : getMealServings(rec);
         const fullRec = (rec.id && getAllRecipes().find(r => r.id === rec.id))
           || getAllRecipes().find(r => normalize(r.name) === normalize(rec.name))
           || null;
@@ -6884,6 +6976,7 @@
           ? {
               ...rec,
               ...fullRec,
+              servings: rec.servings,
               image_url: fullRec.image_url || rec.image_url || ""
             }
           : rec;
@@ -6896,7 +6989,7 @@
 
         const ingPills = (merged.items || []).map(raw => {
           const it = normalizeItem(raw);
-          const q = formatQuantity(scaleQty(it.qty), it.unit);
+          const q = formatQuantity(scaleQty(it.qty, effServings), it.unit);
           const key = normalize(it.name);
           const pInfo = getIngredientPriceInfo(key, it.name);
           const pPill = buildIngredientPricePillHTML(pInfo, true);
@@ -6910,7 +7003,8 @@
 
         const nut = getRecipeNutrition(merged);
         const equipHTML = buildDetailEquipmentPickerHTML();
-        const peopleWord = t(state.servings === 1 ? "topbar.person_one" : "topbar.person_other");
+        const peopleWord = t(effServings === 1 ? "topbar.person_one" : "topbar.person_other");
+        const isCustom = effServings !== state.servings;
         document.getElementById("detailBody").innerHTML = `
           ${merged.image_url ? `<img class="recipe-cover" style="height:200px; object-fit:cover; width:100%; border-radius:var(--radius);" src="${esc(merged.image_url)}" alt="${esc(merged.name)}" onerror="this.style.display='none'">` : ""}
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -6938,7 +7032,14 @@
             <div id="detailKitchenChips">${equipHTML}</div>
           </div>` : ""}
           <div class="form-field">
-            <label>${esc(t("detail_dialog.ingredients_for", { count: state.servings, people: peopleWord }))}</label>
+            <div class="detail-servings-bar">
+              <label style="margin:0;">${esc(t("detail_dialog.ingredients_for", { count: effServings, people: peopleWord }))}</label>
+              <span class="meal-servings ${isCustom ? "is-custom" : ""}" style="margin-left:0;" title="${esc(t("planner.meal_servings_title"))}">
+                <button type="button" id="btnDetailServDec" aria-label="−">−</button>
+                <span>👥 ${effServings}</span>
+                <button type="button" id="btnDetailServInc" aria-label="+">+</button>
+              </span>
+            </div>
             <div class="detail-ing-list">${ingPills || `<span class="form-hint">${esc(t("detail_dialog.no_ingredients"))}</span>`}</div>
           </div>
           <div class="form-field detail-steps-featured">
@@ -6949,7 +7050,29 @@
             }
           </div>
         `;
-        document.getElementById("detailDialog").showModal();
+        const bindDetailServ = (delta) => {
+          const next = Math.max(1, Math.min(20, effServings + delta));
+          detailServings = next;
+          if (detailSlotCtx) {
+            const slotMeal = state.weeklyPlan[detailSlotCtx.dayIdx] && state.weeklyPlan[detailSlotCtx.dayIdx][detailSlotCtx.mealKey];
+            if (slotMeal) {
+              if (next === state.servings) delete slotMeal.servings;
+              else slotMeal.servings = next;
+              scheduleSharedSave();
+              renderAll();
+              openDetail(slotMeal, detailSlotCtx);
+              return;
+            }
+          }
+          openDetail({ ...merged, servings: next }, null);
+        };
+        const btnDec = document.getElementById("btnDetailServDec");
+        const btnInc = document.getElementById("btnDetailServInc");
+        if (btnDec) btnDec.addEventListener("click", () => bindDetailServ(-1));
+        if (btnInc) btnInc.addEventListener("click", () => bindDetailServ(1));
+        if (!document.getElementById("detailDialog").open) {
+          document.getElementById("detailDialog").showModal();
+        }
       }
 
       document.getElementById("weekGrid").addEventListener("click", (e) => {
@@ -6966,8 +7089,10 @@
         if (action === "swap") swapMeal(dayIdx, mealKey);
         else if (action === "lock") toggleLock(dayIdx, mealKey);
         else if (action === "pick") openPicker(dayIdx, mealKey);
-        else if (action === "detail") openDetail(state.weeklyPlan[dayIdx][mealKey]);
+        else if (action === "detail") openDetail(state.weeklyPlan[dayIdx][mealKey], { dayIdx, mealKey });
         else if (action === "repeat-breakfast") applyBreakfastWeekdays(dayIdx);
+        else if (action === "servings-dec") adjustMealServings(dayIdx, mealKey, -1);
+        else if (action === "servings-inc") adjustMealServings(dayIdx, mealKey, 1);
       });
 
       document.getElementById("ingredientsList").addEventListener("click", async (e) => {
@@ -7232,7 +7357,11 @@
         if (pick && pickerTarget) {
           const rec = getAllRecipes().find(r => r.id === pick.dataset.pickRecipe);
           if (rec) {
-            state.weeklyPlan[pickerTarget.dayIdx][pickerTarget.mealKey] = { ...rec, locked: true };
+            const prevMeal = state.weeklyPlan[pickerTarget.dayIdx] && state.weeklyPlan[pickerTarget.dayIdx][pickerTarget.mealKey];
+            const keptServings = (prevMeal && typeof prevMeal.servings === "number") ? prevMeal.servings : undefined;
+            state.weeklyPlan[pickerTarget.dayIdx][pickerTarget.mealKey] = keptServings !== undefined
+              ? { ...rec, locked: true, servings: keptServings }
+              : { ...rec, locked: true };
             scheduleSharedSave();
             document.getElementById("pickerDialog").close();
             renderAll();
@@ -7345,14 +7474,85 @@
         }
       });
 
-      document.getElementById("btnDetailAiGen").addEventListener("click", async () => {
+      function buildDefaultAdaptPrompt() {
+        if (!detailRecipe) return "";
+        const catalogById = new Map(getAllAppliancesCatalog().map(a => [a.id, a]));
+        const lbls = (ids) => (ids || []).map(id => {
+          const def = catalogById.get(id);
+          return def ? tApplianceLabel(def) : id;
+        }).filter(Boolean);
+
+        const origEquip = getRecipeEquipment(detailRecipe);
+        const origKey = [...(origEquip.appliances || [])].sort().join(",");
+        const nowKey = [...(detailRecipeAppliances || [])].sort().join(",");
+        const lines = [];
+        if (nowKey !== origKey && detailRecipeAppliances.length) {
+          const prevStr = lbls(origEquip.appliances).join(", ") || "—";
+          const nowStr = lbls(detailRecipeAppliances).join(", ");
+          lines.push(t("detail_dialog.adapt_ctx_equip_changed", { now: nowStr, prev: prevStr }));
+        } else if (detailRecipeAppliances.length) {
+          lines.push(t("detail_dialog.adapt_ctx_equip_use", { now: lbls(detailRecipeAppliances).join(", ") }));
+        }
+        const effServ = (typeof detailServings === "number" && detailServings >= 1) ? detailServings : getMealServings(detailRecipe);
+        if (effServ !== state.servings) {
+          lines.push(t("detail_dialog.adapt_ctx_servings", { count: effServ }));
+        }
+        if (!lines.length) {
+          lines.push(t("detail_dialog.adapt_ctx_default"));
+        }
+        return lines.join("\n");
+      }
+
+      function openAiAdaptDialog() {
         if (!detailRecipe) return;
+        const promptEl = document.getElementById("aiAdaptPrompt");
+        const chipsEl = document.getElementById("aiAdaptIngChips");
+        const wrapEl = document.getElementById("aiAdaptIngWrap");
+        promptEl.value = buildDefaultAdaptPrompt();
+
+        const ingNames = (detailRecipe.items || [])
+          .map(i => normalizeItem(i).name)
+          .filter(Boolean);
+        if (ingNames.length) {
+          wrapEl.style.display = "";
+          chipsEl.innerHTML = ingNames.map(name =>
+            `<button type="button" class="btn btn-sm" data-adapt-missing="${esc(name)}" style="font-size:0.75rem; padding:3px 8px;">− ${esc(name)}</button>`
+          ).join("");
+        } else {
+          wrapEl.style.display = "none";
+          chipsEl.innerHTML = "";
+        }
+        const dlg = document.getElementById("aiAdaptDialog");
+        if (!dlg.open) dlg.showModal();
+      }
+
+      document.getElementById("aiAdaptIngChips").addEventListener("click", (e) => {
+        const chip = e.target.closest("[data-adapt-missing]");
+        if (!chip) return;
+        const name = chip.dataset.adaptMissing;
+        const promptEl = document.getElementById("aiAdaptPrompt");
+        const line = t("detail_dialog.adapt_ctx_missing_prefix", { name });
+        if (!promptEl.value.includes(line)) {
+          promptEl.value = promptEl.value.trim() ? `${promptEl.value.trim()}\n${line}` : line;
+        }
+        chip.classList.add("is-locked");
+      });
+
+      document.getElementById("btnDetailAiGen").addEventListener("click", () => {
+        openAiAdaptDialog();
+      });
+
+      document.getElementById("btnAiAdaptRun").addEventListener("click", async () => {
+        if (!detailRecipe) return;
+        const dlg = document.getElementById("aiAdaptDialog");
+        const customHint = (document.getElementById("aiAdaptPrompt").value || "").trim();
+        dlg.close();
         const btn = document.getElementById("btnDetailAiGen");
         btn.disabled = true;
         btn.textContent = t("detail_dialog.ai_generating_btn");
         try {
           const existingIngs = (detailRecipe.items || []).map(i => normalizeItem(i).name).filter(Boolean).join(", ");
-          const data = await askAIRecipe(detailRecipe.name, "", existingIngs, detailRecipe.meal_type || "refeicao", {
+          const data = await askAIRecipe(detailRecipe.name, customHint, existingIngs, detailRecipe.meal_type || "refeicao", {
             appliances: detailRecipeAppliances,
             accessories: detailRecipeAccessories
           });
@@ -7377,7 +7577,7 @@
           }
           scheduleSharedSave();
           renderAll();
-          openDetail(detailRecipe);
+          openDetail(detailRecipe, detailSlotCtx);
           showToast(t("ai.guide_generated"));
         } catch (err) {
           showToast(t("ai.guide_error") + (err.message || err));

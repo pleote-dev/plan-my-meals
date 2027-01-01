@@ -84,6 +84,8 @@ class MealTodaySensor(_BaseMealEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         meal, cost = self._today_meal()
+        state = (self.coordinator.data or {}).get("state") or {}
+        eff_servings = meal.get("servings") or state.get("servings")
         img_url = meal.get("image_url")
         if isinstance(img_url, str) and img_url.startswith(f"/api/{DOMAIN}/images/") and self.hass is not None:
             img_url = async_sign_path(self.hass, urlsplit(img_url).path, timedelta(hours=24))
@@ -94,6 +96,7 @@ class MealTodaySensor(_BaseMealEntity):
             "time": meal.get("time"),
             "method": meal.get("method"),
             "rating": meal.get("rating"),
+            "servings": eff_servings,
             "image_url": img_url,
             "avg_cost_eur": cost.get(f"{self._meal_key}_avg_eur"),
             "min_cost_eur": cost.get(f"{self._meal_key}_min_eur"),
